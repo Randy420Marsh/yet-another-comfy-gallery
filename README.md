@@ -9,13 +9,10 @@ Browse, zoom, and showcase your AI-generated images with zero hassle — no extr
 ## ✨ Features
 
 - Auto-discovers images from `images/` and `comfy_images/` folders
-- Responsive masonry-style grid with lazy loading
-- Full-featured lightbox with:
-  - Mouse wheel + pinch-to-zoom
-  - Drag to pan
-  - Slideshow mode (with fullscreen)
-  - Keyboard navigation (arrows + Esc)
-  - Touch gestures
+- Responsive grid with lazy loading, filename filter and dark/light theme
+- Click an image to see its prompt, negative prompt and generation settings
+  (ComfyUI and Automatic1111 metadata in PNG, JPEG and WebP), or the raw data
+- `single-image.html` shows the same details for any image you drop on it
 - Includes a Python script that generates 6 stunning abstract test images
 - Simple built-in Python server — just run and open in browser
 
@@ -34,13 +31,24 @@ python generate_images.py
 
 # 4. Start the gallery
 python run-server.py
+```
+
 Then open http://localhost:5500 in your browser.
-Requirements
 
-Python 3
-Pillow (only needed for the generator): pip install Pillow
+Only your own computer can open the gallery. To let other devices on your network
+see the images, start it with `python run-server.py --host 0.0.0.0`.
 
-Why "Yet Another"?
+`python app.py` is the same gallery on Flask (`pip install flask`), at http://localhost:8888.
+
+## Requirements
+
+- Python 3
+- Pillow (only needed for the generator): `pip install Pillow`
+
+## Why "Yet Another"?
+
 Because sometimes you just want something dead simple that works instantly with your local ComfyUI outputs.
-License
+
+## License
+
 MIT

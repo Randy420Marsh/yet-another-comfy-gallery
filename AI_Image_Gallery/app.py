@@ -3,7 +3,7 @@ from pathlib import Path
 from flask import Flask, jsonify, send_from_directory, make_response, abort
 import os
 
-ROOT = Path(__file__).parent.resolve()
+ROOT = Path(__file__).parent.parent.resolve()  # index.html and the images are one folder up
 IMAGES_DIR = ROOT / "comfy_images"
 ALLOWED = {".webp", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".avif"}
 

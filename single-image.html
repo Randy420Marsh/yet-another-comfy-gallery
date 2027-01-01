@@ -249,7 +249,7 @@ function extractEXIFMetadata(buffer) {
 
     if (data.getUint16(0) !== 0xFFD8) {
         // Try WebP RIFF
-        if (buffer.byteLength >= 4 && data.getUint32(0, true) === 0x52494646) {
+        if (buffer.byteLength >= 4 && data.getUint32(0, false) === 0x52494646) {
             return extractWebPExif(buffer);
         }
         return metadata;
@@ -368,6 +368,14 @@ function parseExifDir(buffer, tiffStart) {
                 }
             }
 
+            // ComfyUI saves "prompt:{json}" and "workflow:{json}" in plain text tags (WebP)
+            if (type === 2) {
+                const text = new TextDecoder('utf-8', { fatal: false })
+                    .decode(new Uint8Array(buffer, vo, count)).replace(/\0+$/, '');
+                const m = text.match(/^(prompt|workflow):\s*(\{[\s\S]*)$/i);
+                if (m) metadata[m[1].toLowerCase()] = m[2];
+            }
+
             // Recurse into SubIFD (0x8769), GPS (0x8825), Interop (0xA005)
             // Always read pointer from e+8 (the raw IFD entry field) — not from vo,
             // which may have been remapped above.
@@ -410,6 +418,49 @@ function extractTextFallback(buffer) {
 }
 
 /**
+ * Follow a ComfyUI link ([nodeId, outputSlot]) back to the prompt text that feeds it.
+ * `side` is 'positive' or 'negative'; it picks the input to follow on nodes that carry
+ * both, such as ControlNet. Returns '' if the link does not lead to any text.
+ */
+function findPromptText(graph, link, side, visited = new Set()) {
+    if (!Array.isArray(link)) return '';
+    const key = `${link[0]}:${link[1]}:${side}`;
+    const node = graph[link[0]];
+    if (!node?.inputs || visited.has(key)) return '';
+    visited.add(key);
+
+    const inp = node.inputs;
+    // A zeroed-out conditioning is an empty prompt, whatever text it was made from.
+    if (node.class_type === 'ConditioningZeroOut') return '';
+
+    // Text typed into this node, or linked into it from a text node
+    const texts = [];
+    const textKeys = ['text', 'text_g', 'text_l', 'clip_l', 't5xxl', 'prompt', 'string', 'value'].filter(k => k in inp);
+    for (const k of textKeys) {
+        const v = inp[k];
+        const t = typeof v === 'string' ? v : findPromptText(graph, v, side, visited);
+        if (t.trim() && !texts.includes(t)) texts.push(t);
+    }
+    if (textKeys.length) return texts.join('\n'); // may be empty: an empty prompt is a valid prompt
+
+    // Nodes that pass both prompts through: output 0 is positive, output 1 is negative
+    if (Array.isArray(inp.positive) && Array.isArray(inp.negative)) {
+        const next = link[1] === 1 ? 'negative' : 'positive';
+        return findPromptText(graph, inp[next], next, visited);
+    }
+
+    // Anything else (combine, guidance, reroute...): follow its links, except those that carry no prompt
+    const skip = ['model', 'clip', 'vae', 'image', 'images', 'pixels', 'mask', 'samples', 'latent',
+                  'latent_image', 'control_net', 'clip_vision', 'clip_vision_output', 'style_model'];
+    for (const [k, v] of Object.entries(inp)) {
+        if (skip.includes(k)) continue;
+        const t = findPromptText(graph, v, side, visited);
+        if (t && !texts.includes(t)) texts.push(t);
+    }
+    return texts.join('\n');
+}
+
+/**
  * Convert raw metadata chunks into a structured {source, positive, negative, settings} object.
  * FIX: checks chunks.workflow as well as chunks.prompt (ComfyUI can embed either).
  * FIX: Scheduler added to settings.
@@ -442,11 +493,23 @@ function processMetadata(chunks) {
                 };
             }
 
-            const textNodes = Object.values(graph).filter(n =>
+            // Read the prompts from the links into the sampler (or its guider).
+            const nodes  = Object.values(graph);
+            const guided = nodes.find(n => Array.isArray(n?.inputs?.positive) && n.class_type?.includes('Sampler'))
+                        || nodes.find(n => n?.class_type?.includes('Guider') && n.inputs);
+            const posLink = guided?.inputs.positive ?? guided?.inputs.conditioning ?? guided?.inputs.cond1;
+            const linkedPos = findPromptText(graph, posLink, 'positive');
+            const linkedNeg = findPromptText(graph, guided?.inputs.negative, 'negative');
+
+            const textNodes = nodes.filter(n =>
                 n?.inputs && (typeof n.inputs.text === 'string' || n?.class_type?.includes('Text'))
             );
             const texts = textNodes.map(n => n.inputs.text).filter(t => typeof t === 'string' && t.length > 10);
-            if (texts.length > 0) {
+            if (linkedPos) {
+                res.positive = linkedPos;
+                res.negative = linkedNeg;
+            } else if (texts.length > 0) {
+                // No link to follow: fall back to the order of the nodes, which is a guess.
                 res.positive = texts[0];
                 if (texts.length > 1) res.negative = texts[1];
             } else {
